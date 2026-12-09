@@ -3980,6 +3980,8 @@ cleanup:;
 void
 ns_register_pages(FILE *fout, struct http_request_info *phr)
 {
+#define ERR(msg, ...) err("%s:%d:" msg, __PRETTY_FUNCTION__, __LINE__,##__VA_ARGS__)
+
   int is_team = 0, r;
   const struct contest_desc *cnts = 0;
   struct contest_extra *extra = 0;
@@ -4021,8 +4023,10 @@ ns_register_pages(FILE *fout, struct http_request_info *phr)
            phr->session_id);
   phr->hidden_vars = hid_buf;
 
-  if (ns_open_ul_connection(phr->fw_state) < 0)
+  if (ns_open_ul_connection(phr->fw_state) < 0) {
+    ERR("failed to connect to userlist server");
     return error_page(fout, phr, NEW_SRV_ERR_USERLIST_SERVER_DOWN);
+  }
   if ((r = userlist_clnt_get_cookie(ul_conn, ULS_GET_COOKIE,
                                     &phr->ip, phr->ssl_flag,
                                     phr->session_id,
@@ -4040,10 +4044,13 @@ ns_register_pages(FILE *fout, struct http_request_info *phr)
     case ULS_ERR_NO_COOKIE:
     case ULS_ERR_CANNOT_PARTICIPATE:
     case ULS_ERR_NOT_REGISTERED:
+      ERR("get-cookie failed: %s", userlist_strerror(-r));
       return error_page(fout, phr, NEW_SRV_ERR_INV_SESSION);
     case ULS_ERR_DISCONNECT:
+      ERR("userlist-server is down");
       return error_page(fout, phr, NEW_SRV_ERR_USERLIST_SERVER_DOWN);
     default:
+      ERR("get-cookie failed: %s", userlist_strerror(-r));
       fprintf(phr->log_f, "get_cookie failed: %s", userlist_strerror(-r));
       return error_page(fout, phr, NEW_SRV_ERR_INTERNAL);
     }
@@ -4058,34 +4065,40 @@ ns_register_pages(FILE *fout, struct http_request_info *phr)
 
   if (phr->role > 0) {
     fprintf(phr->log_f, "role %d > 0", phr->role);
+    ERR("invalid role %d", phr->role);
     return error_page(fout, phr, NEW_SRV_ERR_PERMISSION_DENIED);
   }
   if (contests_get(phr->contest_id, &cnts) < 0 || !cnts) {
     fprintf(phr->log_f, "invalid contest_id %d", phr->contest_id);
+    ERR("invalid contest %d", phr->contest_id);
     return error_page(fout, phr, NEW_SRV_ERR_PERMISSION_DENIED);
   }
   phr->cnts = cnts;
   if (!cnts->disable_team_password && is_team) {
     fprintf(phr->log_f, "participation cookie");
+    ERR("invalid cookie: contest cookie and team_password disabled");
     return error_page(fout, phr, NEW_SRV_ERR_PERMISSION_DENIED);
   }
 
   // check permissions
   if (cnts->closed || !contests_check_register_ip_2(cnts, &phr->ip, phr->ssl_flag)) {
     fprintf(phr->log_f, "registration is not available");
+    ERR("registration is not available");
     return error_page(fout, phr, NEW_SRV_ERR_PERMISSION_DENIED);
   }
 
   if (!phr->user_info) {
-    if (userlist_clnt_get_info(ul_conn, ULS_PRIV_GET_USER_INFO,
+    if ((r = userlist_clnt_get_info(ul_conn, ULS_PRIV_GET_USER_INFO,
                                phr->user_id, phr->contest_id,
-                               &user_info_xml) < 0) {
+                               &user_info_xml)) < 0) {
       // FIXME: need better error reporting
+      ERR("get-info failed: %s", userlist_strerror(-r));
       return error_page(fout, phr, NEW_SRV_ERR_USERLIST_SERVER_DOWN);
     }
     phr->user_info = userlist_parse_user_str(user_info_xml);
     if (!phr->user_info) {
       // FIXME: need better error reporting
+      ERR("get-info returned invalid XML");
       return error_page(fout, phr, NEW_SRV_ERR_USERLIST_SERVER_DOWN);
     }
     xfree(user_info_xml); user_info_xml = 0;
@@ -4119,6 +4132,7 @@ ns_register_pages(FILE *fout, struct http_request_info *phr)
     return (*reg_handlers[phr->action])(fout, phr, cnts, extra, cur_time);
 
   if (reg_external_action(fout, phr, NEW_SRV_ACTION_MAIN_PAGE, extra->cnts_actions) > 0) return;
+  ERR("main-page action failed");
   error_page(fout, phr, NEW_SRV_ERR_INV_ACTION);
-  //return main_page(fout, phr, cnts, extra, cur_time);
+#undef ERR
 }
