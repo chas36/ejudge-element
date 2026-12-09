@@ -349,10 +349,20 @@ cmd_login(
     ERR("login is invalid or unspecified");
     return error_page(fout, phr, NEW_SRV_ERR_INV_PARAM);
   }
+  if (login && strlen(login) > EJ_MAX_LOGIN_LEN) {
+    fprintf(phr->log_f, "login is too long");
+    ERR("login is too long");
+    return error_page(fout, phr, NEW_SRV_ERR_INV_PARAM);
+  }
   phr->login = xstrdup(login);
   if (hr_cgi_param(phr, "password", &password) <= 0) {
     fprintf(phr->log_f, "password is invalid");
     ERR("password is invalid or unspecified");
+    return error_page(fout, phr, NEW_SRV_ERR_INV_PARAM);
+  }
+  if (password && strlen(password) > EJ_MAX_PASSWORD_LEN) {
+    fprintf(phr->log_f, "password is too long");
+    ERR("password is too long");
     return error_page(fout, phr, NEW_SRV_ERR_INV_PARAM);
   }
 
@@ -471,6 +481,8 @@ static reg_action_handler_func_t action_handlers[NEW_SRV_ACTION_LAST] =
 static void
 anon_register_pages(FILE *fout, struct http_request_info *phr)
 {
+#define ERR(msg, ...) err("%s:%d:" msg, __PRETTY_FUNCTION__, __LINE__,##__VA_ARGS__)
+
   const struct contest_desc *cnts = 0;
   struct contest_extra *extra = 0;
   time_t cur_time = 0;
@@ -481,6 +493,7 @@ anon_register_pages(FILE *fout, struct http_request_info *phr)
   // contest_id is required
   if (phr->contest_id <= 0 || contests_get(phr->contest_id,&cnts) < 0 || !cnts){
     if (reg_external_action(fout, phr, NEW_SRV_ACTION_CONTESTS_PAGE, NULL) > 0) return;
+    ERR("external action %d failed", NEW_SRV_ACTION_CONTESTS_PAGE);
     error_page(fout, phr, NEW_SRV_ERR_INV_ACTION);
     return;
   }
@@ -492,6 +505,7 @@ anon_register_pages(FILE *fout, struct http_request_info *phr)
   // check permissions
   if (cnts->closed || !contests_check_register_ip_2(cnts, &phr->ip, phr->ssl_flag)) {
     fprintf(phr->log_f, "registration is not available for this IP or protocol\n");
+    ERR("registration is not available");
     error_page(fout, phr, NEW_SRV_ERR_PERMISSION_DENIED);
     return;
   }
@@ -531,6 +545,7 @@ anon_register_pages(FILE *fout, struct http_request_info *phr)
   if (phr->action == NEW_SRV_ACTION_REG_ACCOUNT_CREATED_PAGE ||
       phr->action == NEW_SRV_ACTION_REG_LOGIN_PAGE) {
     if (reg_external_action(fout, phr, NEW_SRV_ACTION_REG_LOGIN_PAGE, extra->cnts_actions) > 0) return;
+    ERR("external action %d failed", NEW_SRV_ACTION_REG_LOGIN_PAGE);
     error_page(fout, phr, NEW_SRV_ERR_INV_ACTION);
   }
 
@@ -539,11 +554,14 @@ anon_register_pages(FILE *fout, struct http_request_info *phr)
 
   if (cnts->assign_logins) {
     if (reg_external_action(fout, phr, NEW_SRV_ACTION_REG_CREATE_ACCOUNT_PAGE, extra->cnts_actions) > 0) return;
+    ERR("external action %d failed", NEW_SRV_ACTION_REG_CREATE_ACCOUNT_PAGE);
     error_page(fout, phr, NEW_SRV_ERR_INV_ACTION);
   } else {
     if (reg_external_action(fout, phr, NEW_SRV_ACTION_REG_LOGIN_PAGE, extra->cnts_actions) > 0) return;
+    ERR("external action %d failed", NEW_SRV_ACTION_REG_LOGIN_PAGE);
     error_page(fout, phr, NEW_SRV_ERR_INV_ACTION);
   }
+#undef ERR
 }
 
 static void
