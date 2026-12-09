@@ -1,6 +1,6 @@
 /* -*- mode: c -*- */
 
-/* Copyright (C) 2007-2023 Alexander Chernov <cher@ejudge.ru> */
+/* Copyright (C) 2007-2026 Alexander Chernov <cher@ejudge.ru> */
 
 /*
  * This program is free software; you can redistribute it and/or modify
@@ -47,6 +47,7 @@
 #include <errno.h>
 #include <stdlib.h>
 #include <stdarg.h>
+#include <string.h>
 #include <time.h>
 
 #if CONF_HAS_LIBINTL - 0 == 1
@@ -190,6 +191,8 @@ create_account(
         struct contest_extra *extra,
         time_t cur_time)
 {
+#define ERR(msg, ...) err("%s:%d:" msg, __PRETTY_FUNCTION__, __LINE__,##__VA_ARGS__)
+
   struct html_armor_buffer ab = HTML_ARMOR_INITIALIZER;
   const unsigned char *login = 0;
   const unsigned char *email = 0;
@@ -201,26 +204,53 @@ create_account(
 
   if (ejudge_config->disable_new_users > 0 || cnts->disable_standalone_reg > 0) {
     fprintf(phr->log_f, "registration is not available");
+    ERR("registration is not available");
     return error_page(fout, phr, NEW_SRV_ERR_PERMISSION_DENIED);
   }
 
   if (!cnts->assign_logins) {
     r = hr_cgi_param(phr, "login", &login);
-    if (r < 0) FAIL2(NEW_SRV_ERR_LOGIN_BINARY);
-    if (!r || !login) FAIL2(NEW_SRV_ERR_LOGIN_UNSPECIFIED);
-    if (!is_valid_login(login))
+    if (r < 0) {
+      ERR("login contains zero byte");
+      FAIL2(NEW_SRV_ERR_LOGIN_BINARY);
+    }
+    if (!r || !login) {
+      ERR("login is not specified");
+      FAIL2(NEW_SRV_ERR_LOGIN_UNSPECIFIED);
+    }
+    if (strlen(login) > EJ_MAX_LOGIN_LEN) {
+      ERR("login is too long");
+      FAIL2(NEW_SRV_ERR_INV_USER_LOGIN);
+    }
+    if (!is_valid_login(login)) {
+      ERR("login contains invalid bytes");
       FAIL2(NEW_SRV_ERR_LOGIN_INV_CHARS);
+    }
   } else {
     login = "";
   }
 
   r = hr_cgi_param(phr, "email", &email);
-  if (r < 0) FAIL2(NEW_SRV_ERR_EMAIL_BINARY);
-  if (!r || !email) FAIL2(NEW_SRV_ERR_EMAIL_UNSPECIFIED);
-  if (check_str(email, email_accept_chars) < 0)
+  if (r < 0) {
+    ERR("email contains zero byte");
+    FAIL2(NEW_SRV_ERR_EMAIL_BINARY);
+  }
+  if (!r || !email) {
+    ERR("email is not specified");
+    FAIL2(NEW_SRV_ERR_EMAIL_UNSPECIFIED);
+  }
+  if (strlen(email) > EJ_MAX_EMAIL_LEN) {
+    ERR("email is too long");
     FAIL2(NEW_SRV_ERR_EMAIL_INV_CHARS);
-  if (!is_valid_email_address(email))
+  }
+  if (check_str(email, email_accept_chars) < 0) {
+    ERR("email is invalid");
     FAIL2(NEW_SRV_ERR_EMAIL_INV_CHARS);
+  }
+  if (!is_valid_email_address(email)) {
+    ERR("email is invalid");
+    FAIL2(NEW_SRV_ERR_EMAIL_INV_CHARS);
+  }
 
   hr_cgi_param_int_opt(phr, "regular", &regular_flag, 0);
 
@@ -234,12 +264,20 @@ create_account(
   }
 
   if (!cnts->assign_logins) {
-    if (!*login) FAIL2(NEW_SRV_ERR_LOGIN_UNSPECIFIED);
+    if (!*login) {
+      ERR("login is not specified");
+      FAIL2(NEW_SRV_ERR_LOGIN_UNSPECIFIED);
+    }
   }
-  if (!*email) FAIL2(NEW_SRV_ERR_EMAIL_UNSPECIFIED);
+  if (!*email) {
+    ERR("email is not specified");
+    FAIL2(NEW_SRV_ERR_EMAIL_UNSPECIFIED);
+  }
 
-  if (ns_open_ul_connection(phr->fw_state) < 0)
+  if (ns_open_ul_connection(phr->fw_state) < 0) {
+    ERR("failed to connect to userlist server");
     FAIL2(NEW_SRV_ERR_UL_CONNECT_FAILED);
+  }
 
   next_action = NEW_SRV_ACTION_REG_ACCOUNT_CREATED_PAGE;
 
@@ -286,6 +324,8 @@ create_account(
   html_armor_free(&ab);
   xfree(new_login);
   xfree(new_password);
+
+#undef ERR
 }
 
 static void
@@ -296,6 +336,8 @@ cmd_login(
         struct contest_extra *extra,
         time_t cur_time)
 {
+#define ERR(msg, ...) err("%s:%d:" msg, __PRETTY_FUNCTION__, __LINE__,##__VA_ARGS__)
+
   const unsigned char *login = 0;
   const unsigned char *password = 0;
   int r, i;
@@ -304,11 +346,13 @@ cmd_login(
 
   if (hr_cgi_param(phr, "login", &login) <= 0) {
     fprintf(phr->log_f, "login is invalid");
+    ERR("login is invalid or unspecified");
     return error_page(fout, phr, NEW_SRV_ERR_INV_PARAM);
   }
   phr->login = xstrdup(login);
   if (hr_cgi_param(phr, "password", &password) <= 0) {
     fprintf(phr->log_f, "password is invalid");
+    ERR("password is invalid or unspecified");
     return error_page(fout, phr, NEW_SRV_ERR_INV_PARAM);
   }
 
@@ -322,8 +366,10 @@ cmd_login(
   }
 
   /* check password action is here */
-  if (ns_open_ul_connection(phr->fw_state) < 0)
+  if (ns_open_ul_connection(phr->fw_state) < 0) {
+    ERR("failed to connect to userlist-server");
     return error_page(fout, phr, NEW_SRV_ERR_USERLIST_SERVER_DOWN);
+  }
 
   if ((r = userlist_clnt_login(ul_conn, ULS_CHECK_USER,
                                &phr->ip,
@@ -353,13 +399,17 @@ cmd_login(
     case ULS_ERR_NOT_REGISTERED:
     case ULS_ERR_CANNOT_PARTICIPATE:
       fprintf(phr->log_f, "user_login failed: %s", userlist_strerror(-r));
+      ERR("login failed: %s", userlist_strerror(-r));
       return error_page(fout, phr, NEW_SRV_ERR_PERMISSION_DENIED);
     case ULS_ERR_DISCONNECT:
+      ERR("userlist-server is down");
       return error_page(fout, phr, NEW_SRV_ERR_USERLIST_SERVER_DOWN);
     case ULS_ERR_SIMPLE_REGISTERED:
+      ERR("user is simple-registered");
       return error_page(fout, phr, NEW_SRV_ERR_SIMPLE_REGISTERED);
     default:
       fprintf(phr->log_f, "user_login failed: %s", userlist_strerror(-r));
+      ERR("login failed: %s", userlist_strerror(-r));
       return error_page(fout, phr, NEW_SRV_ERR_INTERNAL);
     }
   }
@@ -381,6 +431,7 @@ cmd_login(
                                        &phr->ip, phr->ssl_flag);
     if (r < 0) {
       fprintf(phr->log_f, "register_contest failed: %s", userlist_strerror(-r));
+      ERR("contest registration failed: %s", userlist_strerror(-r));
       return error_page(fout, phr, NEW_SRV_ERR_PERMISSION_DENIED);
     }
 
@@ -395,6 +446,7 @@ cmd_login(
                                        &phr->ip, phr->ssl_flag);
     if (r < 0) {
       fprintf(phr->log_f, "register_contest failed: %s", userlist_strerror(-r));
+      ERR("contest registration failed: %s", userlist_strerror(-r));
       return error_page(fout, phr, NEW_SRV_ERR_PERMISSION_DENIED);
     }
   }
@@ -402,6 +454,7 @@ cmd_login(
   snprintf(urlbuf, sizeof(urlbuf), "%s?SID=%llx", phr->self_url,
            phr->session_id);
   ns_refresh_page_2(fout, phr->client_key, urlbuf);
+#undef ERR
 }
 
 typedef void (*reg_action_handler_func_t)(FILE *fout,
